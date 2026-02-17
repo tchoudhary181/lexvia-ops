@@ -22,10 +22,14 @@ class DashboardAggregator:
             task = (r.get("task") or "").strip()
             if not analyst or not task:
                 continue
+            vol = r.get("volume", 1)
+            if not isinstance(vol, (int, float)) or vol < 1:
+                vol = 1
+            vol = int(vol)
             self.dashboard.setdefault(analyst, {})
-            self.dashboard[analyst][task] = self.dashboard[analyst].get(task, 0) + 1
-            self.total_volume_per_analyst[analyst] = self.total_volume_per_analyst.get(analyst, 0) + 1
-            self.total_volume_per_task[task] = self.total_volume_per_task.get(task, 0) + 1
+            self.dashboard[analyst][task] = self.dashboard[analyst].get(task, 0) + vol
+            self.total_volume_per_analyst[analyst] = self.total_volume_per_analyst.get(analyst, 0) + vol
+            self.total_volume_per_task[task] = self.total_volume_per_task.get(task, 0) + vol
 
     def get_aggregated_rows(self) -> List[Dict[str, Any]]:
         rows = []

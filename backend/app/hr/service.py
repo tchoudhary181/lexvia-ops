@@ -58,7 +58,7 @@ class HRDashboardService:
             by_analyst[r.analyst_id]["volume"] += r.vol or 0
             by_analyst[r.analyst_id]["minutes"] += mins
         available = minutes_per_day * working_days
-        analysts = {a.id: (a.name or a.initials or str(a.id)) for a in self.db.query(Analyst).all()}
+        analysts = {a.id: (a.full_name or a.initials or str(a.id)) for a in self.db.query(Analyst).all()}
         return [
             {
                 "analyst_id": aid,
@@ -66,7 +66,7 @@ class HRDashboardService:
                 "total_volume": d["volume"],
                 "total_minutes": d["minutes"],
                 "minutes_available": available,
-                "utilization_pct": round((d["minutes"] / available * 100) if available else 0, 1),
+                "utilization_pct": round(min((d["minutes"] / available * 100) if available else 0, 120), 1),
             }
             for aid, d in by_analyst.items()
         ]

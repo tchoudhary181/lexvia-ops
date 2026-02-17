@@ -4,6 +4,7 @@ from datetime import datetime
 
 
 class APTConfig(Base):
+    """APT mapping: task_type -> minutes. PK id; UNIQUE(task_type)."""
     __tablename__ = "apt_config"
 
     id = Column(Integer, primary_key=True, index=True)

@@ -24,9 +24,12 @@ class TaskIntakeRepository:
         matter_name: str,
         task_type: str,
         date_received: date | None,
-        within_days: int = 1,
+        within_days: int = 0,
     ) -> bool:
-        """Return True if a task with same client + matter + task_type + date exists (idempotent ingestion)."""
+        """
+        Return True if a task with same client + matter + task_type + date already exists.
+        within_days=0: exact date match. within_days>0: match if date_received in [d - within_days, d + within_days].
+        """
         q = self.db.query(Task).filter(
             Task.client_name == client_name,
             Task.task_type == task_type,
@@ -35,8 +38,13 @@ class TaskIntakeRepository:
             q = q.filter(Task.matter_name == matter_name)
         else:
             q = q.filter((Task.matter_name == "") | (Task.matter_name.is_(None)))
-        if date_received:
-            q = q.filter(Task.date_received == date_received)
+        if date_received is not None:
+            if within_days and within_days > 0:
+                lo = date_received - timedelta(days=within_days)
+                hi = date_received + timedelta(days=within_days)
+                q = q.filter(Task.date_received >= lo, Task.date_received <= hi)
+            else:
+                q = q.filter(Task.date_received == date_received)
         else:
             q = q.filter(Task.date_received.is_(None))
         return q.first() is not None
@@ -46,7 +54,7 @@ class TaskIntakeRepository:
         tasks: List[dict],
         source: TaskSource = TaskSource.CRON,
         deduplicate: bool = True,
-        within_days: int = 1,
+        within_days: int = 0,
     ) -> Tuple[int, int]:
         """
         Insert task records. Each dict: client_name, matter_name (optional), task_type, task_name, date_received.

@@ -35,7 +35,7 @@ class ExecutionService:
         if not task:
             return None
         analyst = self.db.query(Analyst).filter(Analyst.id == analyst_id).first()
-        analyst_name = (analyst.name or analyst.initials or "") if analyst else ""
+        analyst_name = (analyst.full_name or analyst.initials or "") if analyst else ""
         completed = completed_at or datetime.utcnow()
         log = ExecutionLog(
             task_id=task_id,

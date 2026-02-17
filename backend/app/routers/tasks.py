@@ -16,6 +16,7 @@ def list_tasks(
     assigned_to_id: Optional[int] = Query(None),
     client_name: Optional[str] = Query(None),
     month: Optional[str] = Query(None),
+    source: Optional[str] = Query(None),
     db: Session = Depends(get_db),
 ):
     q = db.query(Task)
@@ -29,6 +30,11 @@ def list_tasks(
         q = q.filter(
             (Task.created_at >= f"{month}-01") | (Task.delivery_date >= f"{month}-01")
         )
+    if source and source not in ("", "undefined"):
+        try:
+            q = q.filter(Task.source == _task_source(source))
+        except (ValueError, KeyError):
+            pass
     return q.order_by(Task.created_at.desc()).all()
 
 
@@ -36,7 +42,7 @@ def _task_source(s: str):
     if not s:
         return TaskSource.MANUAL
     raw = (s or "").strip().lower()
-    m = {"cloudlex": TaskSource.CLOUDLEX, "cron": TaskSource.CRON, "csv": TaskSource.CSV, "email": TaskSource.EMAIL, "manual": TaskSource.MANUAL}
+    m = {"cloudlex": TaskSource.CLOUDLEX, "cron": TaskSource.CRON, "csv": TaskSource.CSV, "email": TaskSource.EMAIL, "manual": TaskSource.MANUAL, "support": TaskSource.SUPPORT}
     return m.get(raw, TaskSource.MANUAL)
 
 
@@ -126,6 +132,8 @@ def update_task(task_id: int, payload: TaskUpdate, db: Session = Depends(get_db)
         task.assigned_to_id = payload.assigned_to_id
     if payload.status is not None:
         task.status = _parse_status(payload.status)
+    if payload.source is not None:
+        task.source = _task_source(payload.source)
         if task.status == TaskStatus.DELIVERED and task.delivery_date is None:
             task.delivery_date = datetime.utcnow()
     if payload.delivery_date is not None:

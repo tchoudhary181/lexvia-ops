@@ -1,8 +1,24 @@
+from pathlib import Path
 from typing import Optional
 from pydantic_settings import BaseSettings
 
-# Default for this app (PostgreSQL only)
-_DEFAULT_DATABASE_URL = "postgresql://lexvia:lexvia@localhost:5432/lexvia_ops"
+# Default: MySQL (use DATABASE_URL in .env to override)
+_DEFAULT_DATABASE_URL = "mysql+pymysql://lexvia:lexvia@localhost:3306/lexvia_ops"
+
+
+def _database_url_from_env_file() -> Optional[str]:
+    """Read DATABASE_URL from .env file so file wins over system env var."""
+    for base in (Path(__file__).resolve().parent.parent, Path.cwd()):
+        env_file = base / ".env"
+        if env_file.exists():
+            try:
+                for line in env_file.read_text(encoding="utf-8").splitlines():
+                    line = line.strip()
+                    if line.startswith("DATABASE_URL="):
+                        return line.split("=", 1)[1].strip().strip('"').strip("'")
+            except Exception:
+                pass
+    return None
 
 
 class Settings(BaseSettings):
@@ -23,14 +39,17 @@ class Settings(BaseSettings):
 
     @property
     def effective_database_url(self) -> str:
-        """Use PostgreSQL only; ignore any MySQL DATABASE_URL from environment."""
+        """Return database URL, normalizing mysql:// to mysql+pymysql:// if needed."""
         url = self.database_url or _DEFAULT_DATABASE_URL
-        if "mysql" in url.lower():
-            return _DEFAULT_DATABASE_URL
+        if url.lower().startswith("mysql://"):
+            return "mysql+pymysql://" + url[9:]
         return url
 
 
 settings = Settings()
-# Ensure DB is always PostgreSQL (env can override .env with MySQL from another project)
-if "mysql" in settings.database_url.lower():
-    settings.database_url = _DEFAULT_DATABASE_URL
+# Prefer .env file over system DATABASE_URL (so backend/.env always wins)
+_env_file_url = _database_url_from_env_file()
+if _env_file_url is not None:
+    settings.database_url = _env_file_url
+# Use effective URL so mysql:// gets pymysql driver
+settings.database_url = settings.effective_database_url

@@ -156,6 +156,7 @@ export async function uploadDynamicReport(files, options = {}) {
   fileList.forEach((file) => form.append('files', file));
   const params = new URLSearchParams();
   if (options.month) params.set('month', options.month);
+  if (options.stream) params.set('stream', 'true');
   if (options.autoAddApt !== false) params.set('auto_add_apt', 'true');
   if (options.defaultAptMinutes != null) params.set('default_apt_minutes', String(options.defaultAptMinutes));
   if (options.minutesPerDay != null) params.set('minutes_per_day', String(options.minutesPerDay));
@@ -167,4 +168,85 @@ export async function uploadDynamicReport(files, options = {}) {
     throw new Error(err.detail || r.statusText);
   }
   return r.json();
+}
+
+/**
+ * Upload with streaming: calls onStart(total), onBatch(rows) as data is ingested, then onDone(result) or onError(detail).
+ * Returns a promise that resolves with the final result (stored_rows, message, imported) or rejects on error.
+ */
+export async function uploadDynamicReportStream(files, options = {}, callbacks = {}) {
+  const { onStart, onBatch, onDone, onError } = callbacks;
+  const form = new FormData();
+  const fileList = Array.isArray(files) ? files : (files ? [files] : []);
+  fileList.forEach((file) => form.append('files', file));
+  const params = new URLSearchParams();
+  if (options.month) params.set('month', options.month);
+  params.set('stream', 'true');
+  if (options.autoAddApt !== false) params.set('auto_add_apt', 'true');
+  if (options.defaultAptMinutes != null) params.set('default_apt_minutes', String(options.defaultAptMinutes));
+  if (options.minutesPerDay != null) params.set('minutes_per_day', String(options.minutesPerDay));
+  if (options.workingDays != null) params.set('working_days', String(options.workingDays));
+  const url = `${API}/production/upload-dynamic-report?${params}`;
+  const r = await fetch(url, { method: 'POST', body: form });
+  if (!r.ok) {
+    const err = await r.json().catch(() => ({ detail: r.statusText }));
+    const msg = err.detail || r.statusText;
+    onError?.(msg);
+    throw new Error(msg);
+  }
+  if (!r.headers.get('content-type')?.includes('text/event-stream')) {
+    const data = await r.json();
+    onDone?.(data);
+    return data;
+  }
+  const reader = r.body.getReader();
+  const decoder = new TextDecoder();
+  let buffer = '';
+  let result = null;
+
+  function processLines(lines) {
+    let i = 0;
+    while (i < lines.length) {
+      const line = lines[i];
+      if (line.startsWith('event: ')) {
+        const eventType = line.slice(7).trim();
+        const next = lines[i + 1];
+        const dataStr = next?.startsWith('data: ') ? next.slice(5).trim() : '';
+        i += 2;
+        try {
+          const data = dataStr ? JSON.parse(dataStr) : {};
+          if (eventType === 'start') {
+            onStart?.(data.total ?? 0);
+          } else if (eventType === 'batch') {
+            onBatch?.(Array.isArray(data) ? data : []);
+          } else if (eventType === 'done') {
+            result = data;
+            onDone?.(data);
+          } else if (eventType === 'error') {
+            onError?.(data.detail || 'Unknown error');
+            throw new Error(data.detail || 'Unknown error');
+          }
+        } catch (e) {
+          if (e instanceof SyntaxError) { /* skip parse error for non-JSON */ }
+          else throw e;
+        }
+      } else {
+        i += 1;
+      }
+    }
+  }
+
+  while (true) {
+    const { done, value } = await reader.read();
+    if (value) buffer += decoder.decode(value, { stream: true });
+    const lines = buffer.split('\n');
+    buffer = lines.pop() || '';
+    processLines(lines);
+    if (done) break;
+  }
+  // Process any remaining buffer (last event can be in the final chunk)
+  if (buffer.trim()) {
+    processLines(buffer.split('\n'));
+  }
+  return result;
 }

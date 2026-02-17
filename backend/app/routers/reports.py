@@ -108,7 +108,7 @@ def hr_productivity_from_tasks(
             "total_volume": d["volume"],
             "total_minutes": d["minutes"],
             "minutes_available": available,
-            "utilization_pct": round((d["minutes"] / available * 100) if available else 0, 1),
+            "utilization_pct": round(min((d["minutes"] / available * 100) if available else 0, 120), 1),
         }
         for aid, d in by_analyst.items()
     ]

@@ -10,6 +10,7 @@ class TaskSource(str, enum.Enum):
     MANUAL = "Manual"
     CRON = "Cron"
     CSV = "CSV"
+    SUPPORT = "Support"
 
 
 class TaskStatus(str, enum.Enum):
@@ -24,9 +25,8 @@ class TaskStatus(str, enum.Enum):
 
 class Task(Base):
     """
-    Pipeline task: Client, Source, Case Name, Assignment Receiving date, Assigned to,
-    Due date, Date Delivered to client, Status, Reason (if pending), Comments,
-    Task assigned by (Attorney Name/Email), Lead Attorney, Attorney, Paralegal, Clarification dates.
+    Incoming unit of work. PK is id only (never composite client+matter+task_type).
+    Everything flows from tasks.id -> assignments -> execution_logs -> reporting.
     """
     __tablename__ = "tasks"
 

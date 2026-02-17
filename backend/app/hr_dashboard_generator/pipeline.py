@@ -52,8 +52,32 @@ def _try_sheet_with_parser(
             except Exception as e:
                 logger.debug("LLM fallback skipped or failed: %s", e)
 
-    if mapping.get("analyst_col") and mapping.get("task_col"):
-        records = list(normalizer.normalize(df, mapping, source_file, firm_name))
+    # Use sheet name as task type when no task column or only "Status" (e.g. "Delivered") so rows differ by analyst
+    task_col_raw = mapping.get("task_col")
+    use_sheet_as_task = not task_col_raw or (str(task_col_raw).strip().lower() == "status")
+    if use_sheet_as_task and task_col_raw:
+        mapping["task_col"] = None  # ignore Status column; use sheet name
+    default_task = sheet_name if use_sheet_as_task else None
+
+    # If still no analyst column, pick first column whose header looks like "Done By" / "Completed By" / "Analyst" / "Owner"
+    if not mapping.get("analyst_col") and df is not None and not df.empty:
+        for col in df.columns:
+            c = str(col).strip().lower()
+            c = " ".join(c.split())  # collapse spaces
+            if not c or "unnamed" in c:
+                continue
+            # Prefer "who did the work" over "who assigned"
+            if "done by" in c or "completed by" in c or "performed by" in c:
+                mapping["analyst_col"] = col
+                logger.info("Pipeline fallback: analyst column = %r", col)
+                break
+            if c in ("analyst", "owner", "agent", "initials") or (c.endswith(" by") and "assigned" not in c):
+                mapping["analyst_col"] = col
+                logger.info("Pipeline fallback: analyst column = %r", col)
+                break
+
+    if mapping.get("analyst_col") and (mapping.get("task_col") or default_task):
+        records = list(normalizer.normalize(df, mapping, source_file, firm_name, sheet_name, default_task_type=default_task))
         if records:
             logger.info("Detected header row: %s | Detected analyst column: %s | Detected task column: %s", header_row_idx, mapping["analyst_col"], mapping["task_col"])
             return mapping, records, None

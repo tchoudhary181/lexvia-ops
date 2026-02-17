@@ -1,65 +1,26 @@
 import { useState, useEffect } from 'react'
-import {
-  BarChart,
-  Bar,
-  XAxis,
-  YAxis,
-  Tooltip,
-  ResponsiveContainer,
-} from 'recharts'
-import {
-  getHRProductivity,
-  getAnalysts,
-  uploadDynamicReport,
-  getProduction,
-  getWeeklyDistribution,
-} from '../api'
+import { uploadDynamicReport, uploadDynamicReportStream, getProduction } from '../api'
 
 export default function HRDashboard() {
   const [month, setMonth] = useState(new Date().toISOString().slice(0, 7))
   const [minutesPerDay, setMinutesPerDay] = useState(480)
   const [workingDays, setWorkingDays] = useState(22)
-  const [data, setData] = useState([])
-  const [analysts, setAnalysts] = useState([])
-  const [weeklyData, setWeeklyData] = useState(null)
-  const [detailAnalystId, setDetailAnalystId] = useState(null)
-  const [detailTasks, setDetailTasks] = useState([])
   const [error, setError] = useState('')
   const [uploadMessage, setUploadMessage] = useState('')
   const [uploadRecordsCount, setUploadRecordsCount] = useState(null)
   const [uploading, setUploading] = useState(false)
   const [uploadResult, setUploadResult] = useState(null)
-  const [updateHRDashboard, setUpdateHRDashboard] = useState(true)
+  const [productionEntries, setProductionEntries] = useState([])
+  const [ingestingRows, setIngestingRows] = useState([])
+  const [ingestingTotal, setIngestingTotal] = useState(null)
 
-  useEffect(() => {
-    getAnalysts().then(setAnalysts).catch(() => {})
-  }, [])
-
-  const loadProductivity = () => {
-    setError('')
-    getHRProductivity(month, minutesPerDay, workingDays)
-      .then((res) => {
-        setData(Array.isArray(res) ? res : (res.result || []))
-      })
-      .catch((e) => setError(e.message))
-  }
-
-  const loadWeeklyAndCharts = () => {
-    getWeeklyDistribution(month).then(setWeeklyData).catch(() => setWeeklyData(null))
+  const loadProductionEntries = () => {
+    getProduction(month).then(setProductionEntries).catch(() => setProductionEntries([]))
   }
 
   useEffect(() => {
-    loadProductivity()
-    loadWeeklyAndCharts()
-  }, [month, minutesPerDay, workingDays])
-
-  const openDetail = (analystId) => {
-    setDetailAnalystId(analystId)
-    setDetailTasks([])
-    if (analystId != null) {
-      getProduction(month, analystId).then(setDetailTasks).catch(() => setDetailTasks([]))
-    }
-  }
+    loadProductionEntries()
+  }, [month])
 
   const handleUpload = async (e) => {
     const fileList = e.target.files
@@ -68,50 +29,67 @@ export default function HRDashboard() {
     setError('')
     setUploadMessage('')
     setUploadResult(null)
+    setIngestingRows([])
+    setIngestingTotal(null)
     setUploading(true)
     try {
-      const options = updateHRDashboard ? { month, minutesPerDay, workingDays } : { minutesPerDay, workingDays }
-      const res = await uploadDynamicReport(files, options)
-      setUploadMessage(res.message || '')
-      setUploadRecordsCount(res.records_count ?? null)
-      setUploadResult({
-        aggregated_csv: res.aggregated_csv,
-        analyst_summary_csv: res.analyst_summary_csv,
-        pivot_csv: res.pivot_csv,
-      })
-      if ((res.records_count ?? 0) > 0 && res.productivity_result?.length > 0) {
-        setData(res.productivity_result)
-        if (res.weekly_distribution) setWeeklyData(res.weekly_distribution)
-      }
-      if (res.imported > 0) {
-        loadProductivity()
-        loadWeeklyAndCharts()
+      const options = { month, minutesPerDay, workingDays }
+      if (month) {
+        await uploadDynamicReportStream(files, options, {
+          onStart: (total) => {
+            setIngestingTotal(total)
+            setIngestingRows([])
+          },
+          onBatch: (rows) => {
+            setIngestingRows((prev) => [...prev, ...rows])
+          },
+          onDone: (data) => {
+            const imported = data.imported ?? 0
+            const msg = data.message || data.diagnostic || `Imported ${imported} production entries.`
+            setUploadMessage(msg)
+            setUploadRecordsCount(data.imported ?? 0)
+            setProductionEntries(data.stored_rows || [])
+            setUploadResult({ stored_fields: [], stored_rows: data.stored_rows || [], imported: data.imported ?? 0 })
+            setIngestingRows([])
+            setIngestingTotal(null)
+          },
+          onError: (detail) => {
+            setError(detail)
+            setIngestingRows([])
+            setIngestingTotal(null)
+          },
+        })
+      } else {
+        const res = await uploadDynamicReport(files, options)
+        setUploadMessage(res.message || res.diagnostic || `Imported ${res.imported ?? 0} production entries.`)
+        setUploadRecordsCount(res.records_count ?? null)
+        setUploadResult({
+          stored_fields: res.stored_fields,
+          stored_rows: res.stored_rows,
+          imported: res.imported,
+        })
+        if (Array.isArray(res.stored_rows)) {
+          setProductionEntries(res.stored_rows)
+        } else {
+          loadProductionEntries()
+        }
       }
     } catch (err) {
       setError(err.message)
+      setIngestingRows([])
+      setIngestingTotal(null)
     }
     setUploading(false)
     e.target.value = ''
   }
 
-  const downloadCsv = (content, filename) => {
-    if (!content) return
-    const blob = new Blob([content], { type: 'text/csv;charset=utf-8;' })
-    const url = URL.createObjectURL(blob)
-    const a = document.createElement('a')
-    a.href = url
-    a.download = filename
-    a.click()
-    URL.revokeObjectURL(url)
-  }
-
-  const analystMap = Object.fromEntries(analysts.map((a) => [a.id, a.name || a.initials || `ID ${a.id}`]))
-  const pctClass = (pct) => (pct < 80 ? '#b91c1c' : pct >= 100 ? '#047857' : '#64748b')
-
   return (
     <div className="page">
-      <h2>Module 5 — HR Productivity Engine</h2>
-      <p className="desc">Analyst productivity and utilization %. Zero counting.</p>
+      <h2>Module 5 - HR Productivity Engine</h2>
+      {/* <p className="desc">Analyst productivity and utilization %. Zero counting.</p> */}
+      <p className="muted" style={{ marginTop: '-0.5rem', marginBottom: '0.5rem' }}>
+        <a href="#production-entries-table" style={{ fontSize: '0.9rem' }}>Jump to Database table &amp; values</a>
+      </p>
       {error && <p style={{ color: '#b91c1c' }}>{error}</p>}
 
       <div style={{ marginBottom: '1rem', display: 'flex', gap: '1rem', flexWrap: 'wrap', alignItems: 'center' }}>
@@ -132,12 +110,8 @@ export default function HRDashboard() {
       <div className="muted" style={{ marginBottom: '1rem', padding: '1rem', background: '#f0fdf4', borderRadius: 8, border: '1px solid #bbf7d0' }}>
         <h4 style={{ margin: '0 0 0.5rem 0' }}>Upload Production Report</h4>
         <p style={{ margin: '0 0 0.5rem 0', fontSize: '0.9rem' }}>
-          Upload one or more Excel files from any firm. We auto-detect analyst, task, and date columns in every sheet and generate aggregated CSVs. Check the box below to also update the Analyst productivity table and weekly distribution for the selected month.
+          Upload one or more Excel files from any firm. We auto-detect analyst, task, and date columns in every sheet. Rows are imported into the database for the selected month above.
         </p>
-        <label style={{ display: 'inline-flex', alignItems: 'center', gap: '0.5rem', marginRight: '1rem' }}>
-          <input type="checkbox" checked={updateHRDashboard} onChange={(e) => setUpdateHRDashboard(e.target.checked)} />
-          Update HR Dashboard for selected month ({month})
-        </label>
         <label style={{ display: 'inline-flex', alignItems: 'center', gap: '0.5rem', marginRight: '1rem' }}>
           <input type="file" accept=".xlsx,.xls" multiple onChange={handleUpload} disabled={uploading} />
           {uploading ? 'Processing…' : 'Choose one or more Excel files'}
@@ -153,143 +127,110 @@ export default function HRDashboard() {
             {uploadMessage}
           </p>
         )}
-        {uploadResult && (uploadRecordsCount ?? 0) > 0 && (
-          <div style={{ marginTop: '0.75rem', display: 'flex', gap: '0.75rem', flexWrap: 'wrap' }}>
-            <button type="button" className="button" onClick={() => downloadCsv(uploadResult.aggregated_csv, 'aggregated_dashboard.csv')}>
-              Download aggregated (Analyst × Task × Count)
-            </button>
-            <button type="button" className="button" onClick={() => downloadCsv(uploadResult.analyst_summary_csv, 'analyst_summary.csv')}>
-              Download analyst summary
-            </button>
-            {uploadResult.pivot_csv && (
-              <button type="button" className="button" onClick={() => downloadCsv(uploadResult.pivot_csv, 'pivot_dashboard.csv')}>
-                Download pivot
-              </button>
-            )}
+
+        {uploading && (ingestingRows.length > 0 || ingestingTotal != null) && (
+          <div style={{ marginTop: '1rem', padding: '1rem', background: '#eff6ff', borderRadius: 8, border: '1px solid #93c5fd' }}>
+            <h4 style={{ margin: '0 0 0.5rem 0', fontSize: '1rem' }}>
+              Ingesting… {ingestingRows.length}{ingestingTotal != null ? ` / ${ingestingTotal}` : ''} rows
+            </h4>
+            <div style={{ overflowX: 'auto', maxHeight: 320, overflowY: 'auto' }}>
+              <table style={{ fontSize: '0.85rem', width: '100%', minWidth: 620 }}>
+                <thead>
+                  <tr>
+                    <th style={{ textAlign: 'left' }}>entry_date</th>
+                    <th style={{ textAlign: 'left' }}>client_name</th>
+                    <th style={{ textAlign: 'left' }}>task_type</th>
+                    <th style={{ textAlign: 'left' }}>analyst_id</th>
+                    <th style={{ textAlign: 'left' }}>volume</th>
+                    <th style={{ textAlign: 'left' }}>extra_data</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {ingestingRows.map((row, idx) => (
+                    <tr key={idx}>
+                      <td>{typeof row.entry_date === 'string' ? row.entry_date.slice(0, 10) : row.entry_date ?? '—'}</td>
+                      <td>{row.client_name ?? '—'}</td>
+                      <td>{row.task_type ?? '—'}</td>
+                      <td>{row.analyst_id ?? '—'}</td>
+                      <td>{row.volume ?? '—'}</td>
+                      <td style={{ maxWidth: 160, overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                        {row.extra_data && Object.keys(row.extra_data).length > 0
+                          ? `{ ${Object.keys(row.extra_data).join(', ')} }`
+                          : '—'}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
           </div>
         )}
       </div>
 
-      <h3>Analyst productivity</h3>
-      <p>Utilization % = (Total minutes produced / Minutes available) × 100. Red &lt; 80%, green ≥ 100%. Click <strong>View detail</strong> to see which tasks each analyst worked on.</p>
-      <table>
-        <thead>
-          <tr>
-            <th>Analyst</th>
-            <th>Total volume</th>
-            <th>Total minutes produced</th>
-            <th>Minutes available</th>
-            <th>Utilization %</th>
-            <th></th>
-          </tr>
-        </thead>
-        <tbody>
-          {data.map((r) => (
-            <tr key={r.analyst_id ?? r.analyst_name ?? r.total_volume}>
-              <td>{analystMap[r.analyst_id] ?? r.analyst_name ?? `ID ${r.analyst_id}`}</td>
-              <td>{r.total_volume}</td>
-              <td>{r.total_minutes}</td>
-              <td>{r.minutes_available}</td>
-              <td style={{ color: pctClass(r.utilization_pct), fontWeight: 600 }}>{r.utilization_pct}%</td>
-              <td>
-                {r.analyst_id != null ? (
-                  <button type="button" className="link" onClick={() => openDetail(r.analyst_id)} style={{ fontSize: '0.9rem' }}>
-                    View detail
-                  </button>
-                ) : (
-                  <span className="muted">—</span>
-                )}
-              </td>
+      <section id="production-entries-table" style={{ marginBottom: '2rem', padding: '1.25rem', background: '#f8fafc', borderRadius: 8, border: '1px solid #e2e8f0', scrollMarginTop: '1rem' }}>
+        <h3 style={{ margin: '0 0 0.5rem 0' }}>Database table: production_entries</h3>
+        <p className="muted" style={{ margin: '0 0 1rem 0', fontSize: '0.9rem' }}>
+          Uploaded report rows are stored in this table. All report columns except comment go into these fields or <code>extra_data</code>.
+        </p>
+        <table style={{ fontSize: '0.9rem', width: '100%', maxWidth: 600, marginBottom: '1.5rem' }}>
+          <thead>
+            <tr>
+              <th style={{ textAlign: 'left' }}>Column</th>
+              <th style={{ textAlign: 'left' }}>Type</th>
+              <th style={{ textAlign: 'left' }}>Description</th>
             </tr>
-          ))}
-        </tbody>
-      </table>
-      {data.length === 0 && <p className="muted">No production data for this month. Upload a Production Report above and check &quot;Update HR Dashboard for selected month&quot; to generate Analyst productivity and weekly distribution.</p>}
+          </thead>
+          <tbody>
+            <tr><td><code>id</code></td><td>integer</td><td className="muted">Primary key (auto)</td></tr>
+            <tr><td><code>entry_date</code></td><td>date</td><td className="muted">Date from report or first day of month</td></tr>
+            <tr><td><code>client_name</code></td><td>string</td><td className="muted">Firm/client name from report</td></tr>
+            <tr><td><code>task_type</code></td><td>string</td><td className="muted">Task/activity type from report</td></tr>
+            <tr><td><code>analyst_id</code></td><td>integer (nullable)</td><td className="muted">Resolved from analyst column when matched; NULL if unmatched</td></tr>
+            <tr><td><code>volume</code></td><td>integer</td><td className="muted">Count/volume from report</td></tr>
+            <tr><td><code>extra_data</code></td><td>JSON</td><td className="muted">All other report columns (except comment/comments/notes/remarks)</td></tr>
+          </tbody>
+        </table>
 
-      {detailAnalystId != null && (
-        <div style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.4)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 100 }} onClick={() => setDetailAnalystId(null)}>
-          <div style={{ background: '#fff', borderRadius: 12, maxWidth: '90vw', maxHeight: '85vh', overflow: 'auto', padding: '1.5rem', boxShadow: '0 20px 50px rgba(0,0,0,0.2)' }} onClick={(e) => e.stopPropagation()}>
-            <h4 style={{ margin: '0 0 1rem 0' }}>Tasks — {analystMap[detailAnalystId] ?? `ID ${detailAnalystId}`} ({month})</h4>
-            <table>
-              <thead>
-                <tr>
-                  <th>Date</th>
-                  <th>Client</th>
-                  <th>Task type</th>
-                  <th>Volume</th>
+        <h4 style={{ margin: '0 0 0.5rem 0', fontSize: '1rem' }}>Values stored in DB ({month})</h4>
+        <p className="muted" style={{ margin: '0 0 0.75rem 0', fontSize: '0.85rem' }}>
+          Rows currently in production_entries for the selected month.
+        </p>
+        <div style={{ overflowX: 'auto', maxHeight: 360, overflowY: 'auto' }}>
+          <table style={{ fontSize: '0.85rem', width: '100%', minWidth: 620 }}>
+            <thead>
+              <tr>
+                <th style={{ textAlign: 'left' }}>id</th>
+                <th style={{ textAlign: 'left' }}>entry_date</th>
+                <th style={{ textAlign: 'left' }}>client_name</th>
+                <th style={{ textAlign: 'left' }}>task_type</th>
+                <th style={{ textAlign: 'left' }}>analyst_id</th>
+                <th style={{ textAlign: 'left' }}>volume</th>
+                <th style={{ textAlign: 'left' }}>extra_data</th>
+              </tr>
+            </thead>
+            <tbody>
+              {productionEntries.map((row) => (
+                <tr key={row.id}>
+                  <td>{row.id}</td>
+                  <td>{typeof row.entry_date === 'string' ? row.entry_date.slice(0, 10) : row.entry_date ?? '—'}</td>
+                  <td>{row.client_name ?? '—'}</td>
+                  <td>{row.task_type ?? '—'}</td>
+                  <td>{row.analyst_id ?? '—'}</td>
+                  <td>{row.volume ?? '—'}</td>
+                  <td style={{ maxWidth: 180, overflow: 'hidden', textOverflow: 'ellipsis' }} title={row.extra_data ? JSON.stringify(row.extra_data) : ''}>
+                    {row.extra_data && Object.keys(row.extra_data).length > 0
+                      ? `{ ${Object.keys(row.extra_data).join(', ')} }`
+                      : '—'}
+                  </td>
                 </tr>
-              </thead>
-              <tbody>
-                {detailTasks.map((t) => (
-                  <tr key={t.id}>
-                    <td>{typeof t.entry_date === 'string' ? t.entry_date.slice(0, 10) : t.entry_date}</td>
-                    <td>{t.client_name || '—'}</td>
-                    <td>{t.task_type}</td>
-                    <td>{t.volume}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-            {detailTasks.length === 0 && <p className="muted">Loading… or no tasks for this analyst in this month.</p>}
-            <button type="button" style={{ marginTop: '1rem' }} onClick={() => setDetailAnalystId(null)}>Close</button>
-          </div>
+              ))}
+            </tbody>
+          </table>
         </div>
-      )}
-
-      {weeklyData && weeklyData.weeks?.length > 0 && data.length > 0 && (
-        <>
-          <h3 style={{ marginTop: '2rem' }}>Weekly distribution — {weeklyData.month || month}</h3>
-          <p className="muted">Volume by week: Week 1 (days 1–7), Week 2 (8–15), Week 3 (16–23), Week 4 (24–31).</p>
-          <div style={{ overflowX: 'auto', marginBottom: '1rem' }}>
-            <table>
-              <thead>
-                <tr>
-                  <th>Analyst</th>
-                  {weeklyData.week_labels?.map((l, i) => (
-                    <th key={i}>{l}</th>
-                  ))}
-                  <th>Total</th>
-                </tr>
-              </thead>
-              <tbody>
-                {data.map((r) => {
-                  const key = r.analyst_id ?? r.analyst_name
-                  const weeks = weeklyData.by_analyst_weeks?.[String(key)] || weeklyData.by_analyst_weeks?.[r.analyst_id] || [0, 0, 0, 0]
-                  const total = Array.isArray(weeks) ? weeks.reduce((a, b) => a + b, 0) : 0
-                  return (
-                    <tr key={key ?? r.total_volume}>
-                      <td>{analystMap[r.analyst_id] ?? r.analyst_name ?? '—'}</td>
-                      {(Array.isArray(weeks) ? weeks : [0, 0, 0, 0]).map((v, i) => (
-                        <td key={i}>{v}</td>
-                      ))}
-                      <td><strong>{total}</strong></td>
-                    </tr>
-                  )
-                })}
-              </tbody>
-            </table>
-          </div>
-        </>
-      )}
-
-      {weeklyData?.weeks?.length > 0 && (
-        <>
-          <h3 style={{ marginTop: '2rem' }}>Charts</h3>
-          <div style={{ display: 'flex', flexWrap: 'wrap', gap: '2rem', marginBottom: '2rem' }}>
-            <div style={{ width: '100%', maxWidth: 520, height: 280 }}>
-              <h4 style={{ margin: '0 0 0.5rem 0', fontSize: '1rem' }}>Week-wise distribution</h4>
-              <ResponsiveContainer width="100%" height={240}>
-                <BarChart data={weeklyData.weeks.map((w) => ({ name: w.label, volume: w.total }))} margin={{ top: 8, right: 8, left: 8, bottom: 8 }}>
-                  <XAxis dataKey="name" tick={{ fontSize: 11 }} />
-                  <YAxis />
-                  <Tooltip />
-                  <Bar dataKey="volume" fill="#3b82f6" name="Tasks" radius={[4, 4, 0, 0]} />
-                </BarChart>
-              </ResponsiveContainer>
-            </div>
-          </div>
-        </>
-      )}
+        {productionEntries.length === 0 && (
+          <p className="muted" style={{ margin: '0.5rem 0 0 0', fontSize: '0.9rem' }}>No rows for this month. Upload a Production Report to store data.</p>
+        )}
+      </section>
     </div>
   )
 }

@@ -15,7 +15,7 @@ def list_clients(db: Session = Depends(get_db)):
 
 @router.post("", response_model=ClientResponse)
 def create_client(payload: ClientCreate, db: Session = Depends(get_db)):
-    c = Client(name=payload.name)
+    c = Client(name=payload.name, firm_code=(payload.firm_code or "").strip() or None)
     db.add(c)
     db.commit()
     db.refresh(c)

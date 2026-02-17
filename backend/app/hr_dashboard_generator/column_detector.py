@@ -10,14 +10,25 @@ import pandas as pd
 
 logger = logging.getLogger(__name__)
 
-# Expanded real-world header patterns
+# Who did the work (analyst). Prefer "Done By" / "Completed By" over "Task Assigned by".
 ANALYST_KEYWORDS = [
-    "analyst", "agent", "owner", "completed by", "assigned to", "assigned by",
+    "analyst", "agent", "owner", "completed by", "done by", "performed by",
     "initial", "initials", "user", "handler", "processed by", "request assigned",
+    "assigned to", "assigned by",
 ]
+# Columns that are "who assigned" the task, not "who did" it — exclude from analyst so "Done By" wins
+ANALYST_EXCLUDE_HEADERS = [
+    "task assigned by", "assigned by", "task assigned",
+]
+# Task = type of work (Indexing, Coding, etc.). Exclude "matter"/"case" so Matter Name column is not used as task.
 TASK_KEYWORDS = [
     "task", "activity", "process", "job type", "job", "category", "tab",
-    "document type", "work type", "matter", "case", "status", "type",
+    "document type", "work type", "status", "type",
+]
+# Headers that suggest a column is matter/case name (person or case name), not task type — exclude from task scoring
+TASK_EXCLUDE_HEADERS = [
+    "matter", "case", "matter name", "case name", "case number", "matter number",
+    "attorney", "paralegal", "lead attorney", "client matter",
 ]
 DATE_KEYWORDS = [
     "date", "incoming date", "delivery date", "completed date",
@@ -82,10 +93,10 @@ class ColumnDetector:
             norm = _normalize_header(h)
             normalized.append((i, raw, norm))
 
-        # Step 2 & 3: Score each column per role, pick best
+        # Step 2 & 3: Score each column per role, pick best (task: exclude matter/case name columns)
         date_col = self._best_column(normalized, self.date_keywords, "date", exclude=None)
         analyst_col = self._best_analyst_column(normalized, date_col)
-        task_col = self._best_column(normalized, self.task_keywords, "task", exclude=None)
+        task_col = self._best_task_column(normalized)
 
         result = {
             "analyst_col": normalized[analyst_col][1] if analyst_col is not None else None,
@@ -94,6 +105,13 @@ class ColumnDetector:
         }
 
         # Step 4: Fallbacks if still missing
+        if not result["analyst_col"]:
+            # Prefer "Done By" / "Completed By" by name when main detection found nothing (e.g. all excluded)
+            for i, raw, norm in normalized:
+                if raw and ("done by" in norm or "completed by" in norm):
+                    result["analyst_col"] = raw
+                    logger.info("Fallback detection: analyst column = %s (done by / completed by)", result["analyst_col"])
+                    break
         if df is not None and isinstance(df, pd.DataFrame):
             if not result["task_col"]:
                 fallback = self._fallback_task_column(df, normalized)
@@ -140,14 +158,30 @@ class ColumnDetector:
         normalized: List[Tuple[int, str, str]],
         date_col_index: Optional[int],
     ) -> Optional[int]:
-        """Analyst column: exclude date-like columns."""
+        """Analyst column: exclude date-like columns and 'Task Assigned by' (prefer Done By / who did the work)."""
         exclude = {date_col_index} if date_col_index is not None else set()
         for i, raw, norm in normalized:
             if i in exclude or not raw:
                 continue
             if "date" in norm:
                 exclude.add(i)
+            for bad in ANALYST_EXCLUDE_HEADERS:
+                if bad in norm or norm in bad:
+                    exclude.add(i)
+                    break
         return self._best_column(normalized, self.analyst_keywords, "analyst", exclude=exclude)
+
+    def _best_task_column(self, normalized: List[Tuple[int, str, str]]) -> Optional[int]:
+        """Task column: prefer task/activity/category; exclude matter name / case name columns."""
+        exclude = set()
+        for i, raw, norm in normalized:
+            if not raw or not norm:
+                continue
+            for bad in TASK_EXCLUDE_HEADERS:
+                if bad in norm or norm in bad:
+                    exclude.add(i)
+                    break
+        return self._best_column(normalized, self.task_keywords, "task", exclude=exclude)
 
     def _fallback_task_column(self, df: pd.DataFrame, normalized: List[Tuple[int, str, str]]) -> Optional[str]:
         """

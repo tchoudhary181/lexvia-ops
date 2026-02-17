@@ -19,6 +19,7 @@ from app.models import (
     Analyst,
     Client,
     ProductionEntry,
+    MonthlyProduction,
     ReportRun,
     Assignment,
     ExecutionLog,
@@ -34,36 +35,28 @@ logger = logging.getLogger("lexvia-ops")
 
 
 def _run_migrations():
-    """Add columns/tables if missing (existing DBs before platform changes)."""
-    if "mysql" in (settings.database_url or "").lower():
-        return
+    """Add columns/tables if missing (works for MySQL and PostgreSQL)."""
     try:
         from sqlalchemy import text
+        is_mysql = "mysql" in (settings.database_url or "").lower()
         with engine.connect() as conn:
-            # tasks.date_received
-            conn.execute(text("""
-                DO $$ BEGIN
-                    IF NOT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema = current_schema() AND table_name = 'tasks' AND column_name = 'date_received')
-                    THEN ALTER TABLE tasks ADD COLUMN date_received DATE; END IF;
-                END $$;
-            """))
-            # tasks.matter_name
-            conn.execute(text("""
-                DO $$ BEGIN
-                    IF NOT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema = current_schema() AND table_name = 'tasks' AND column_name = 'matter_name')
-                    THEN ALTER TABLE tasks ADD COLUMN matter_name VARCHAR(255); END IF;
-                END $$;
-            """))
-            # execution_logs.completed_at, billable_flag
-            conn.execute(text("""
-                DO $$ BEGIN
-                    IF NOT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema = current_schema() AND table_name = 'execution_logs' AND column_name = 'completed_at')
-                    THEN ALTER TABLE execution_logs ADD COLUMN completed_at TIMESTAMP; END IF;
-                    IF NOT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema = current_schema() AND table_name = 'execution_logs' AND column_name = 'billable_flag')
-                    THEN ALTER TABLE execution_logs ADD COLUMN billable_flag BOOLEAN NOT NULL DEFAULT true; END IF;
-                END $$;
-            """))
-            # tasks pipeline fields: reason_if_pending, task_assigned_by, lead_attorney, attorney, paralegal, clarification_dates
+            # Column existence check (dialect-safe)
+            def column_exists(table: str, column: str) -> bool:
+                if is_mysql:
+                    r = conn.execute(text(
+                        "SELECT 1 FROM information_schema.columns WHERE table_schema = DATABASE() AND table_name = :t AND column_name = :c"
+                    ), {"t": table, "c": column})
+                else:
+                    r = conn.execute(text(
+                        "SELECT 1 FROM information_schema.columns WHERE table_schema = current_schema() AND table_name = :t AND column_name = :c"
+                    ), {"t": table, "c": column})
+                return r.scalar() is not None
+
+            # tasks
+            if not column_exists("tasks", "date_received"):
+                conn.execute(text("ALTER TABLE tasks ADD COLUMN date_received DATE"))
+            if not column_exists("tasks", "matter_name"):
+                conn.execute(text("ALTER TABLE tasks ADD COLUMN matter_name VARCHAR(255)"))
             for col, typ in [
                 ("reason_if_pending", "TEXT"),
                 ("task_assigned_by", "VARCHAR(500)"),
@@ -72,11 +65,47 @@ def _run_migrations():
                 ("paralegal", "VARCHAR(255)"),
                 ("clarification_dates", "VARCHAR(500)"),
             ]:
-                r = conn.execute(text(
-                    "SELECT 1 FROM information_schema.columns WHERE table_schema = current_schema() AND table_name = 'tasks' AND column_name = :c"
-                ), {"c": col})
-                if r.scalar() is None:
+                if not column_exists("tasks", col):
                     conn.execute(text(f"ALTER TABLE tasks ADD COLUMN {col} {typ}"))
+
+            # execution_logs
+            if not column_exists("execution_logs", "completed_at"):
+                conn.execute(text("ALTER TABLE execution_logs ADD COLUMN completed_at TIMESTAMP"))
+            if not column_exists("execution_logs", "billable_flag"):
+                conn.execute(text("ALTER TABLE execution_logs ADD COLUMN billable_flag BOOLEAN NOT NULL DEFAULT true"))
+
+            # analysts: full_name, team (PK remains id)
+            if not column_exists("analysts", "full_name"):
+                conn.execute(text("ALTER TABLE analysts ADD COLUMN full_name VARCHAR(255)"))
+            if not column_exists("analysts", "team"):
+                conn.execute(text("ALTER TABLE analysts ADD COLUMN team VARCHAR(64)"))
+            # clients: firm_code
+            if not column_exists("clients", "firm_code"):
+                conn.execute(text("ALTER TABLE clients ADD COLUMN firm_code VARCHAR(64)"))
+            # assignments: due_date
+            if not column_exists("assignments", "due_date"):
+                conn.execute(text("ALTER TABLE assignments ADD COLUMN due_date TIMESTAMP"))
+            # production_entries: extra_data (all report columns except comment)
+            if not column_exists("production_entries", "extra_data"):
+                conn.execute(text("ALTER TABLE production_entries ADD COLUMN extra_data JSON"))
+            # production_entries: analyst_id nullable (store rows even when analyst not matched)
+            try:
+                if is_mysql:
+                    conn.execute(text("ALTER TABLE production_entries MODIFY COLUMN analyst_id INT NULL"))
+                else:
+                    conn.execute(text("ALTER TABLE production_entries ALTER COLUMN analyst_id DROP NOT NULL"))
+            except Exception:
+                pass  # already nullable or column type differs
+
+            # PostgreSQL-only: extend tasksource enum
+            if not is_mysql:
+                try:
+                    conn.execute(text("ALTER TYPE tasksource ADD VALUE IF NOT EXISTS 'Support'"))
+                except Exception:
+                    try:
+                        conn.execute(text("ALTER TYPE tasksource ADD VALUE 'Support'"))
+                    except Exception:
+                        pass
             conn.commit()
     except Exception as e:
         logger.warning("Migrations: %s", e)

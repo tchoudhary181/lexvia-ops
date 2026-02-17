@@ -15,9 +15,11 @@ def list_analysts(db: Session = Depends(get_db)):
 
 @router.post("", response_model=AnalystResponse)
 def create_analyst(payload: AnalystCreate, db: Session = Depends(get_db)):
-    # DB may have NOT NULL on name; use initials when name is missing
-    name = (payload.name or "").strip() or (payload.initials or "").strip() or ""
-    a = Analyst(name=name, initials=payload.initials)
+    a = Analyst(
+        initials=(payload.initials or "").strip() or None,
+        full_name=(payload.full_name or "").strip() or None,
+        team=(payload.team or "").strip() or None,
+    )
     db.add(a)
     db.commit()
     db.refresh(a)

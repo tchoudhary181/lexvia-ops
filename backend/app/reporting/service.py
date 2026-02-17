@@ -195,7 +195,7 @@ class ReportingService:
     ) -> str:
         """Export monthly production to CSV (client, task_type, analyst_id, total)."""
         rows = self.get_monthly_production_data(month, client_name, use_production_entries)
-        analysts = {a.id: (a.name or a.initials or str(a.id)) for a in self.db.query(Analyst).all()}
+        analysts = {a.id: (a.full_name or a.initials or str(a.id)) for a in self.db.query(Analyst).all()}
         buf = io.StringIO()
         w = csv.writer(buf)
         w.writerow(["Client", "Task Type", "Analyst", "Total"])

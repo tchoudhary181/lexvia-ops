@@ -3,14 +3,16 @@ from typing import Optional
 
 
 class AnalystCreate(BaseModel):
-    name: Optional[str] = None
     initials: Optional[str] = None
+    full_name: Optional[str] = None
+    team: Optional[str] = None
 
 
 class AnalystResponse(BaseModel):
     id: int
-    name: Optional[str] = None
     initials: Optional[str] = None
+    full_name: Optional[str] = None
+    team: Optional[str] = None
 
     class Config:
         from_attributes = True

@@ -8,7 +8,7 @@ from app.database import Base
 
 
 class ExecutionLog(Base):
-    """Log of task completion: task_id, analyst_id, completed_at, billable_flag."""
+    """When a task is delivered. PK id only."""
     __tablename__ = "execution_logs"
 
     id = Column(Integer, primary_key=True, index=True)

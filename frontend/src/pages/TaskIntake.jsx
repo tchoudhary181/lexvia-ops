@@ -1,6 +1,6 @@
 import { useState, useEffect } from 'react'
 import * as XLSX from 'xlsx'
-import { createTask, bulkCreateTasks, getTasks, getAPT } from '../api'
+import { createTask, bulkCreateTasks, getTasks } from '../api'
 
 // Normalize header name for column mapping (Cloudlex-style and generic)
 function colIndex(headers, ...names) {
@@ -75,7 +75,6 @@ function rowsToTasks(rows) {
 
 export default function TaskIntake() {
   const [tasks, setTasks] = useState([])
-  const [aptTypes, setAptTypes] = useState([])
   const [client, setClient] = useState('')
   const [taskType, setTaskType] = useState('')
   const [taskName, setTaskName] = useState('')
@@ -87,9 +86,6 @@ export default function TaskIntake() {
   const load = () => getTasks().then(setTasks).catch((e) => setError(e.message))
 
   useEffect(() => { load() }, [])
-  useEffect(() => {
-    getAPT().then((list) => setAptTypes(list.map((a) => a.task_type))).catch(() => {})
-  }, [])
 
   const handleAdd = async (e) => {
     e.preventDefault()
@@ -181,24 +177,18 @@ export default function TaskIntake() {
 
       <form onSubmit={handleAdd} style={{ marginBottom: '1.5rem' }}>
         <h3>Add task manually</h3>
-        <p className="muted" style={{ marginBottom: '0.5rem' }}>Use a task type from the list below so HR productivity (APT) is calculated correctly.</p>
+        <p className="muted" style={{ marginBottom: '0.5rem' }}>Enter task type to match APT in HR Dashboard for productivity calculation.</p>
         <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.75rem', alignItems: 'flex-end' }}>
           <input placeholder="Client name" value={client} onChange={(e) => setClient(e.target.value)} />
-          {aptTypes.length > 0 ? (
-            <select value={taskType} onChange={(e) => setTaskType(e.target.value)} required>
-              <option value="">— Task type —</option>
-              {aptTypes.map((t) => (
-                <option key={t} value={t}>{t}</option>
-              ))}
-            </select>
-          ) : (
-            <input placeholder="Task type (match APT in HR Dashboard)" value={taskType} onChange={(e) => setTaskType(e.target.value)} />
-          )}
+          <input placeholder="Task type (match APT in HR Dashboard)" value={taskType} onChange={(e) => setTaskType(e.target.value)} required />
           <input placeholder="Task name / ID" value={taskName} onChange={(e) => setTaskName(e.target.value)} />
-          <select value={source} onChange={(e) => setSource(e.target.value)}>
+          <select value={source} onChange={(e) => setSource(e.target.value)} title="Source">
             <option value="Manual">Manual</option>
             <option value="Cloudlex">Cloudlex</option>
+            <option value="Cron">Cron</option>
+            <option value="CSV">CSV</option>
             <option value="Email">Email</option>
+            <option value="Support">Support</option>
           </select>
           <button type="submit" className="primary">Add task</button>
         </div>

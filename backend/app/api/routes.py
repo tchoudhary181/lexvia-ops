@@ -70,7 +70,7 @@ async def upload_intake(
     db: Session = Depends(get_db),
 ):
     """
-    Module 1 — Task Intake. Ingest files, schema detection, normalize, deduplicate, insert tasks.
+    Module 1 - Task Intake. Ingest files, schema detection, normalize, deduplicate, insert tasks.
     """
     if not files:
         raise HTTPException(status_code=400, detail="At least one file is required.")
@@ -98,7 +98,7 @@ def assign_task(
     db: Session = Depends(get_db),
 ):
     """
-    Module 2 — Pipeline. Assign task to analyst; status set to In Progress; Assignment record created.
+    Module 2 - Pipeline. Assign task to analyst; status set to In Progress; Assignment record created.
     """
     service = PipelineService(db)
     task = service.assign_task(body.task_id, body.analyst_id)
@@ -148,7 +148,7 @@ def log_execution(
     db: Session = Depends(get_db),
 ):
     """
-    Module 3 — Agent Execution Tracker. Log task completion (task_id, analyst, completion_time).
+    Module 3 - Agent Execution Tracker. Log task completion (task_id, analyst, completion_time).
     Optionally set task to Delivered.
     """
     service = ExecutionService(db)
@@ -177,7 +177,7 @@ def day_end_entry(
     db: Session = Depends(get_db),
 ):
     """
-    Module 4 — Day-End Productivity Logger. Create daily analyst log (billable / non-billable, minutes).
+    Module 4 - Day-End Productivity Logger. Create daily analyst log (billable / non-billable, minutes).
     """
     try:
         log_date = datetime.strptime(body.log_date[:10], "%Y-%m-%d").date()
